@@ -3,7 +3,7 @@ module Jlpigraf
 
 using DotEnv
 using HTTP, URIs
-using JSON3, CSV
+using JSON, CSV
 using DataFrames
 
 # Batch operations
