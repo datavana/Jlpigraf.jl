@@ -123,14 +123,14 @@ The procedure corresponds to calling the view action in the Epigraf interface.
 
 Arguments:
 - db: The database name.
-- ids: A character vector with IDs as returned by fetch_table, e.g. articles-1.
+- ids: A vector of strings with IDs as returned by fetch_table, e.g. articles-1.
          Alternatively, provide a dataframe or a dataframe row containing the IDs in the id-column.
          So you can chain fetch_articles() and fetch_entity()
 - params: A named list of query params
 
 - silent: Whether to output a progress bar
 """
-function fetch_entity(db, ids::Vector{T}; params = Dict{String, Any}(), silent=false) where T<:AbstractString
+function fetch_entity(db, ids::Vector{T}; params = Dict{String, Any}(), maxpages=1, silent=false) where T<:AbstractString
 
     if !isnothing(db)
         check_is_db(db)
@@ -146,7 +146,7 @@ function fetch_entity(db, ids::Vector{T}; params = Dict{String, Any}(), silent=f
         data = DataFrame()
 
         for id in ids
-            data = vcat(data, fetch_entity(db, id; params=params, silent=silent); cols=:union)
+            data = vcat(data, fetch_entity(db, id; params=params, maxpages=maxpages, silent=silent); cols=:union)
         end
 
         return data
@@ -155,17 +155,17 @@ function fetch_entity(db, ids::Vector{T}; params = Dict{String, Any}(), silent=f
 end
 
 # extract ids from a data frame or a data frame row
-function fetch_entity(db, df_id::Union{DataFrame, DataFrameRow}; params = Dict{String, Any}(), silent=false)
-    return fetch_entity(db, df_id.id; params, silent=silent)
+function fetch_entity(db, df_id::Union{DataFrame, DataFrameRow}; params = Dict{String, Any}(), maxpages = 1, silent=false)
+    return fetch_entity(db, df_id.id; params, maxpages = maxpages, silent=silent)
 end
 
-function fetch_entity(db, full_id::T; params = Dict{String, Any}(), silent=false) where T<:AbstractString
+function fetch_entity(db, full_id::T; params = Dict{String, Any}(), maxpages = 1, silent=false) where T<:AbstractString
     check_is_id(full_id)
     id_parts = split(full_id, "-")
     table = id_parts[1]
     id = id_parts[2]
 
-    data = api_table(db, string(table, "/view/", id), params; maxpages = 1, silent = silent)
+    data = api_table(db, string(table, "/view/", id), params; maxpages = maxpages, silent = silent)
     split_col!(data, :id, "-", ["table", "row"])
     return to_epitable(data)
 end
