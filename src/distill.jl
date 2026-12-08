@@ -228,7 +228,7 @@ function distill_items(df::DataFrame;
                       property_cols::Vector{String} = String[],
                       article_cols::Vector{String} = String[])
     items = epi_extract_long(df, "items", type; prefix=false)
-    items[!, :id] = string.(items[!, :id])
+    transform!(items, :id => ByRow(string) => :id)
 
     extract_cols = cols
     if !isempty(property_cols)
@@ -254,7 +254,7 @@ function distill_items(df::DataFrame;
     # Convert names(items) to Symbols for comparison
     items_cols = [Symbol(c) for c in names(items)]
     final_cols = vcat([Symbol(c) for c in extract_cols], [:id, :type, :norm_iri])
-    final_cols = [c for c in final_cols if c in items_cols]
+    final_cols = unique([c for c in final_cols if c in items_cols])
     if !isempty(final_cols)
         select!(items, final_cols...)
     end

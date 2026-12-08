@@ -345,19 +345,25 @@ end
 # Helper functions for RAM operations
 
 """
-    ram_add(df, rows)
+    ram_add(df, rows, skip = false)
 
 Add RAM rows to a DataFrame
 
 # Arguments
 - `df`: The DataFrame to add rows to
 - `rows`: The RAM rows to add
+- `skip`: Whether to update the record or only use it as reference.
+          If true, the rows are marked with the action "skip".
 
 # Returns
 - A RAM-enhanced DataFrame
 """
-function ram_add(df, rows)
+function ram_add(df, rows, skip = false)
     if nrow(rows) > 0
+        if skip
+            rows = copy(rows)
+            rows[!, :_action] .= "skip"
+        end
         if !hasproperty(df, :epi)
             df[!, :epi] = [Dict() for _ in 1:nrow(df)]
         end

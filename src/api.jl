@@ -500,14 +500,21 @@ function api_patch(data, db, table = nothing, type = nothing, wide = true)
         throw(ErrorException("Data is empty or contains NA values."))
     end
 
-    data = select(data, Not(["id"]))
+    # Reorder: id column first
+    id_col = Symbol("id")
+    data = select(data, vcat([id_col], setdiff(names(data), [id_col])))
+
+    # Remove completely empty columns (keeps the id column)
+    data = drop_empty_columns(data)
+
+    # Remove rows where all values are missing
     data = filter(row -> any(!ismissing, row), data)
 
     if (nrow(data) == 0) || (ncol(data) == 0)
         throw(ErrorException("Data is empty or contains NA values."))
     end
 
-    if (ncol(data) == 1) && (names(data) == ["id"])
+    if (ncol(data) == 1) && (names(data) == [Symbol("id")])
         throw(ErrorException("Skipped, the data only contains the ID column."))
     end
 

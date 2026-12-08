@@ -258,7 +258,7 @@ function epi_extract_long(df, table, type = nothing; prefix = true)
     
     # Filter by type if provided
     if type !== nothing
-        subset!(df_type, :type => ByRow(isequal(type)))        
+        subset!(df_type, :type => ByRow(isequal(type)))
     end
     
     # Drop empty columns

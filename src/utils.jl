@@ -67,28 +67,33 @@ function unescape_html(str)
 end
 
 """
-    drop_empty_columns!(df::DataFrame)::DataFrame
+    drop_empty_columns!(df::DataFrame; keep = ["id"])::DataFrame
 
 Remove empty columns from a DataFrame (mutating version).
+Columns listed in `keep` are always preserved.
 
 # Arguments
 - `df`: The DataFrame to process.
+- `keep`: Column names that are kept even if they are empty.
 """
-function drop_empty_columns!(df)
-    select!(df, [col for col in names(df) if any(!ismissing, df[!, col])])
+function drop_empty_columns!(df; keep = ["id"])
+    keep_cols = string.(keep)
+    select!(df, [col for col in names(df) if (col in keep_cols) || any(!ismissing, df[!, col])])
     return df
 end
 
 """
-    drop_empty_columns(df::DataFrame)::DataFrame
+    drop_empty_columns(df::DataFrame; keep = ["id"])::DataFrame
 
 Remove empty columns from a DataFrame (non-mutating version).
+Columns listed in `keep` are always preserved.
 
 # Arguments
 - `df`: The DataFrame to process.
+- `keep`: Column names that are kept even if they are empty.
 """
-function drop_empty_columns(df::DataFrame)::DataFrame
-    return drop_empty_columns!(copy(df))
+function drop_empty_columns(df::DataFrame; keep = ["id"])::DataFrame
+    return drop_empty_columns!(copy(df); keep = keep)
 end
 
 """
