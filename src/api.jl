@@ -177,8 +177,12 @@ function api_job_create(endpoint, params, database, payload = nothing; silent::U
 
     url = api_buildurl(endpoint, params, database)
 
+
+
     headers = Dict("Content-Type" => "application/json")
-    resp = HTTP.post(url, headers, JSON.json(payload))
+    payload_json = JSON.json(payload)
+    @info payload_json        
+    resp = HTTP.post(url, headers, payload_json)
     
     body = JSON.parse(String(resp.body))
     job_id = get(body, "job_id", nothing)
@@ -223,6 +227,10 @@ function api_job_execute(job_id)
 
     result = []
     polling = true
+    error_flag = false
+    message = ""
+    solved = DataFrame()
+    downloads = DataFrame()
     while polling
         
         resp = HTTP.post(url)    
@@ -234,23 +242,23 @@ function api_job_execute(job_id)
             polling = false
             error_flag = true
             message = get(get(body, "error", Dict()), "message", nothing)
-        elseif (get(body, "job", Dict()) |> get("error", false)) != false
-            polling = falseuse 
+        elseif get(get(body, "job", Dict()), "error", false) != false
+            polling = false 
             error_flag = true
-            message = get(body, "job", Dict()) |> get("error", nothing)
-        elseif !isnothing(get(body, "job", Dict()) |> get("nextUrl", nothing))
+            message = get(get(body, "job", Dict()), "error", nothing)
+        elseif !isnothing(get(get(body, "job", Dict()), "nextUrl", nothing))
             polling = true
             error_flag = false
-            message = get(body, "job", Dict()) |> get("message", nothing)
-            newresult = get(body, "job", Dict()) |> get("result", nothing)
+            message = get(get(body, "job", Dict()), "message", nothing)
+            newresult = get(get(body, "job", Dict()),"result", nothing)
 
-            delay = get(body, "job", Dict()) |> get("delay", 0)
+            delay = get(get(body, "job", Dict()), "delay", 0)
             if delay > 0
                 sleep(1)
             end
 
-            progressCurrent = get(body, "job", Dict()) |> get("progress", nothing)
-            progressMax = get(body, "job", Dict()) |> get("progressmax", -1)
+            progressCurrent = get(get(body, "job", Dict()), "progress", nothing)
+            progressMax = get(get(body, "job", Dict()), "progressmax", -1)
             if progressMax == -1
                 println("Progress " * string(progressCurrent))
             else
@@ -260,7 +268,7 @@ function api_job_execute(job_id)
             polling = false
             error_flag = false
             message = get(body, "message", nothing)
-            newresult = get(body, "job", Dict()) |> get("result", nothing)
+            newresult = get(get(body, "job", Dict()), "result", nothing)
         end
 
         if !isnothing(newresult)
@@ -554,11 +562,19 @@ function api_patch(data, db; table = nothing, type = nothing, wide = true, silen
         throw(ErrorException("Skipped, the data only contains the ID column."))
     end
 
-    println("Uploading " * string(nrow(data)) * " rows.")
-    
+    if !silent
+        println("Uploading " * string(nrow(data)) * " rows.")
+    end
+
+    # Convert the dataframe into an array of row objects for the JSON payload
+    # (JSON.jl writes a dataframe column-oriented, but the import task
+    # expects an array of row objects, as jsonlite does in R)
+    data_rows = [Dict(string(k) => (ismissing(v) ? nothing : v) for (k, v) in pairs(row))
+                 for row in eachrow(data)]
+
     # @info data
     params = Dict{String, String}()
-    api_job_create("articles/import", params, db, Dict("data" => data); silent = silent)
+    api_job_create("articles/import", params, db, Dict("data" => data_rows); silent = silent)
 end
 
 """
