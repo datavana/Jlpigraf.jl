@@ -152,11 +152,20 @@ Create and execute a job
 - `params`: Query parameters
 - `database`: The selected database
 - `payload`: The data posted to the job endpoint
+- `silent`: Whether to suppress status messages and confirmation prompts.
+  Set to `true` or `false` to override the `EPI_SILENT` environment variable;
+  leave `nothing` (default) to use it.
 """
-function api_job_create(endpoint, params, database, payload = nothing)
+function api_job_create(endpoint, params, database, payload = nothing; silent::Union{Nothing, Bool} = nothing)
     
     server = get(ENV, "EPI_APISERVER", "")
-    silent = get(ENV, "EPI_SILENT", false) === "true"
+    if isnothing(silent)
+        silent = get(ENV, "EPI_SILENT", "false") === "true"
+    end
+
+    if isempty(server)
+        error("Server is not set. Check call for api_setup")
+    end
 
     if !silent
         println("Creating job on server " * server)
@@ -174,21 +183,21 @@ function api_job_create(endpoint, params, database, payload = nothing)
     body = JSON.parse(String(resp.body))
     job_id = get(body, "job_id", nothing)
 
-    error = false
+    error_flag = false
     message = nothing
 
     if resp.status != 200
-        error = true
-        message = get(body, "error", Dict()).get("message", nothing)
+        error_flag = true
+        message = get(get(body, "error", Dict()), "message", nothing)
     elseif get(body, "success", true) != true
-        error = true
+        error_flag = true
         message = get(body, "message", nothing)
     elseif isnothing(job_id)
-        error = true
+        error_flag = true
         message = "No job ID found."
     end
 
-    if error
+    if error_flag
         throw(ErrorException("Could not create job: " * string(message)))
     end
 
@@ -223,25 +232,25 @@ function api_job_execute(job_id)
 
         if resp.status != 200
             polling = false
-            error = true
-            message = get(body, "error", Dict()).get("message", nothing)
-        elseif get(body, "job", Dict()).get("error", false) != false
-            polling = false
-            error = true
-            message = get(body, "job", Dict()).get("error", nothing)
-        elseif !isnothing(get(body, "job", Dict()).get("nextUrl", nothing))
+            error_flag = true
+            message = get(get(body, "error", Dict()), "message", nothing)
+        elseif (get(body, "job", Dict()) |> get("error", false)) != false
+            polling = falseuse 
+            error_flag = true
+            message = get(body, "job", Dict()) |> get("error", nothing)
+        elseif !isnothing(get(body, "job", Dict()) |> get("nextUrl", nothing))
             polling = true
-            error = false
-            message = get(body, "job", Dict()).get("message", nothing)
-            newresult = get(body, "job", Dict()).get("result", nothing)
+            error_flag = false
+            message = get(body, "job", Dict()) |> get("message", nothing)
+            newresult = get(body, "job", Dict()) |> get("result", nothing)
 
-            delay = get(body, "job", Dict()).get("delay", 0)
+            delay = get(body, "job", Dict()) |> get("delay", 0)
             if delay > 0
                 sleep(1)
             end
 
-            progressCurrent = get(body, "job", Dict()).get("progress", nothing)
-            progressMax = get(body, "job", Dict()).get("progressmax", -1)
+            progressCurrent = get(body, "job", Dict()) |> get("progress", nothing)
+            progressMax = get(body, "job", Dict()) |> get("progressmax", -1)
             if progressMax == -1
                 println("Progress " * string(progressCurrent))
             else
@@ -249,9 +258,9 @@ function api_job_execute(job_id)
             end
         else
             polling = false
-            error = false
+            error_flag = false
             message = get(body, "message", nothing)
-            newresult = get(body, "job", Dict()).get("result", nothing)
+            newresult = get(body, "job", Dict()) |> get("result", nothing)
         end
 
         if !isnothing(newresult)
@@ -275,11 +284,11 @@ function api_job_execute(job_id)
         result = [delete!(x, "downloads") for x in result]
     end
 
-    return (polling = polling, error = error, message = message, data = result, solved = solved, downloads = downloads)
+    return (polling = polling, error = error_flag, message = message, data = result, solved = solved, downloads = downloads)
 end
 
 """
-    api_table(db, endpoint, params = Dict{String, String}(), maxpages = 1, silent = false)
+    api_table(db, endpoint, params = Dict{String, String}(), maxpages = 1, silent = nothing)
 
 Download tables
 
@@ -292,9 +301,15 @@ Fetches tables such as articles, projects or properties
   params are not modified.
 - `db`: The database name
 - `maxpages`: Maximum number of pages to request. Set to 1 for non-paginated tables.
-- `silent`: Whether to output status messages
+- `silent`: Whether to suppress status messages. Set to `true` or `false` to override
+  the `EPI_SILENT` environment variable; leave `nothing` (default) to use it.
 """
-function api_table(db, endpoint, params = Dict{String, String}(); maxpages = 1, silent = false)
+function api_table(db, endpoint, params = Dict{String, String}(); maxpages = 1, silent::Union{Nothing, Bool} = nothing)
+
+    # Fall back to the environment if no silent parameter is given
+    if isnothing(silent)
+        silent = get(ENV, "EPI_SILENT", "false") === "true"
+    end
 
     # Normalize params into a fresh Dict (does not mutate the caller's params)
     if params isa AbstractDict
@@ -443,13 +458,13 @@ function api_download(endpoint, params = Dict(), filename = nothing, filepath = 
 
     resp = HTTP.get(url)
     
-    error = false
+    error_flag = false
     message = nothing
 
     if resp.status != 200
-        error = true
+        error_flag = true
         body = JSON.parse(String(resp.body))
-        message = get(body, "error", Dict()).get("message", nothing)
+        message = get(get(body, "error", Dict()), "message", nothing)
     end
 
     if !isnothing(message)
@@ -458,7 +473,7 @@ function api_download(endpoint, params = Dict(), filename = nothing, filepath = 
         println("Downloaded file to " * destfile)
     end
 
-    return (error = error, data = destfile)
+    return (error = error_flag, data = destfile)
 end
 
 """
@@ -478,7 +493,7 @@ function api_delete(endpoint, params = Dict(), payload = nothing, database = not
 end
 
 """
-    api_patch(data, db, table = nothing, type = nothing, wide = true)
+    api_patch(data, db, table = nothing, type = nothing, wide = true, silent = nothing)
 
 Patch data
 
@@ -503,8 +518,15 @@ The IRI path in the ID column of the dataframe must contain the specific table n
          If TRUE, column names prefixed with "properties", "items", "sections", "articles"
          and "projects" followed by a dot (e.g. "properties.id",
         "properties.lemma") will be extracted and patched as additional records.
+- `silent`: Whether to suppress status messages and confirmation prompts.
+         Set to `true` or `false` to override the `EPI_SILENT` environment variable;
+         leave `nothing` (default) to use it.
 """
-function api_patch(data, db; table = nothing, type = nothing, wide = true)
+function api_patch(data, db; table = nothing, type = nothing, wide = true, silent::Union{Nothing, Bool} = nothing)
+    if isnothing(silent)
+        silent = get(ENV, "EPI_SILENT", "false") === "true"
+    end
+
     if wide
         data = epi_wide_to_long(data)
     end
@@ -528,18 +550,19 @@ function api_patch(data, db; table = nothing, type = nothing, wide = true)
         throw(ErrorException("Data is empty or contains NA values."))
     end
 
-    if (ncol(data) == 1) && (names(data) == [Symbol("id")])
+    if (ncol(data) == 1) && (names(data) == ["id"])
         throw(ErrorException("Skipped, the data only contains the ID column."))
     end
 
     println("Uploading " * string(nrow(data)) * " rows.")
     
     # @info data
-    api_job_create("articles/import", nothing, db, Dict("data" => data))
+    params = Dict{String, String}()
+    api_job_create("articles/import", params, db, Dict("data" => data); silent = silent)
 end
 
 """
-    api_request(endpoint, params = Dict(), payload = nothing, database = nothing, method = HTTP.post, encode = "json")
+    api_request(endpoint, params = Dict(), payload = nothing, database = nothing, method = HTTP.post, encode = "json", silent = nothing)
 
 Send request to epigraf
 
@@ -550,12 +573,17 @@ Send request to epigraf
 - `database`: The selected database
 - `method`: One of the HTTP functions (HTTP.post, HTTP.delete)
 - `encode`: Payload encoding. Passed to the HTTP method function.
+- `silent`: Whether to suppress status messages and confirmation prompts.
+  Set to `true` or `false` to override the `EPI_SILENT` environment variable;
+  leave `nothing` (default) to use it.
 """
-function api_request(endpoint, params = Dict(), payload = nothing, database = nothing, method = HTTP.post, encode = "json")
+function api_request(endpoint, params = Dict(), payload = nothing, database = nothing, method = HTTP.post, encode = "json"; silent::Union{Nothing, Bool} = nothing)
     
     server = get(ENV, "EPI_APISERVER", "")
 
-    silent = get(ENV, "EPI_SILENT", false) === "true"
+    if isnothing(silent)
+        silent = get(ENV, "EPI_SILENT", "false") === "true"
+    end
     if !silent
         println("Posting data to " * server)
     end
@@ -573,22 +601,22 @@ function api_request(endpoint, params = Dict(), payload = nothing, database = no
 
     body = JSON.parse(String(resp.body))
 
-    error = false
+    error_flag = false
     message = nothing
 
     if resp.status != 200
-        error = true
-        message = get(body, "error", Dict()).get("message", nothing)
-    elseif get(body, "status", Dict()).get("success", true) != true
-        error = true
-        message = get(body, "status", Dict()).get("message", nothing)
+        error_flag = true
+        message = get(get(body, "error", Dict()), "message", nothing)
+    elseif get(get(body, "status", Dict()), "success", true) != true
+        error_flag = true
+        message = get(get(body, "status", Dict()), "message", nothing)
     end
 
     if !isnothing(message)
         println(message)
     end
 
-    return (error = error, data = body)
+    return (error = error_flag, data = body)
 end
 
 """

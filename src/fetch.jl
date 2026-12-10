@@ -3,7 +3,7 @@
 #
 
 """    
-    api_fetch(db, table; params = Dict{String, String}(), maxpages = 1, silent = false)
+    api_fetch(db, table; params = Dict{String, String}(), maxpages = 1, silent = nothing)
 
 Fetch entity data such as articles, projects or properties from the API
 
@@ -17,7 +17,12 @@ Arguments:
 - db: The database name
 - maxpages: Maximum number of pages to request. Set to 1 for non-paginated tables.
 """
-function api_fetch(db, table; params = Dict{String, String}(), maxpages = 1, silent = false)
+function api_fetch(db, table; params = Dict{String, String}(), maxpages = 1, silent::Union{Nothing, Bool} = nothing)
+    # Fall back to the environment if no silent parameter is given
+    if isnothing(silent)
+        silent = get(ENV, "EPI_SILENT", "false") === "true"
+    end
+
     params["columns"] = "0"
     params["idents"] = "id"
     df = api_table(db, table, params, maxpages=maxpages, silent=silent)
@@ -114,7 +119,7 @@ function fetch_table(db, table; columns = Union{String, Symbol}[], params = Dict
 end
 
 """
-    fetch_entity(db, ids;params = Dict(), silent = false)
+    fetch_entity(db, ids;params = Dict(), silent = nothing)
 
 Fetch entities such as single articles, projects or properties
 
@@ -128,9 +133,15 @@ Arguments:
          So you can chain fetch_articles() and fetch_entity()
 - params: A named list of query params
 
-- silent: Whether to output a progress bar
+- silent: Whether to output a progress bar. Set to `true` or `false` to override
+  the `EPI_SILENT` environment variable; leave `nothing` (default) to use it.
 """
-function fetch_entity(db, ids::Vector{T}; params = Dict{String, Any}(), maxpages=1, silent=false) where T<:AbstractString
+function fetch_entity(db, ids::Vector{T}; params = Dict{String, Any}(), maxpages=1, silent::Union{Nothing, Bool} = nothing) where T<:AbstractString
+
+    # Fall back to the environment if no silent parameter is given
+    if isnothing(silent)
+        silent = get(ENV, "EPI_SILENT", "false") === "true"
+    end
 
     if !isnothing(db)
         check_is_db(db)
@@ -155,11 +166,11 @@ function fetch_entity(db, ids::Vector{T}; params = Dict{String, Any}(), maxpages
 end
 
 # extract ids from a data frame or a data frame row
-function fetch_entity(db, df_id::Union{DataFrame, DataFrameRow}; params = Dict{String, Any}(), maxpages = 1, silent=false)
+function fetch_entity(db, df_id::Union{DataFrame, DataFrameRow}; params = Dict{String, Any}(), maxpages = 1, silent::Union{Nothing, Bool} = nothing)
     return fetch_entity(db, df_id.id; params, maxpages = maxpages, silent=silent)
 end
 
-function fetch_entity(db, full_id::T; params = Dict{String, Any}(), maxpages = 1, silent=false) where T<:AbstractString
+function fetch_entity(db, full_id::T; params = Dict{String, Any}(), maxpages = 1, silent::Union{Nothing, Bool} = nothing) where T<:AbstractString
     check_is_id(full_id)
     id_parts = split(full_id, "-")
     table = id_parts[1]
