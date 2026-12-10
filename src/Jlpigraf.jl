@@ -20,7 +20,7 @@ export craft_projects, craft_articles, craft_sections, craft_items, craft_proper
 export db_setup, db_connect, db_name, db_databases, db_condition, db_table
 
 # API
-export api_setup, api_clear_setup, api_fetch, api_job_create, api_job_execute
+export api_setup, api_clear_setup, api_fetch, api_job_create, api_job_execute, api_patch
 
 # Fetch
 export fetch_table, fetch_entity

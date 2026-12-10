@@ -162,8 +162,8 @@ function api_job_create(endpoint, params, database, payload = nothing)
         println("Creating job on server " * server)
     end
 
-    if !isLocalServer(server)
-        confirmAction()
+    if !silent && !is_local_server(server)
+        confirm_action()
     end
 
     url = api_buildurl(endpoint, params, database)
@@ -287,12 +287,25 @@ Fetches tables such as articles, projects or properties
 
 # Arguments
 - `endpoint`: The endpoint path (e.g. "articles/index" or "articles/view/1")
-- `params`: A named list of query params
+- `params`: A named list of query params. Can be a Dict, a NamedTuple or a
+  vector of pairs; keys and values are converted to strings. The passed
+  params are not modified.
 - `db`: The database name
 - `maxpages`: Maximum number of pages to request. Set to 1 for non-paginated tables.
 - `silent`: Whether to output status messages
 """
 function api_table(db, endpoint, params = Dict{String, String}(); maxpages = 1, silent = false)
+
+    # Normalize params into a fresh Dict (does not mutate the caller's params)
+    if params isa AbstractDict
+        params = Dict{String, String}(string(k) => string(v) for (k, v) in params)
+    elseif params isa NamedTuple
+        params = Dict{String, String}(string(k) => string(v) for (k, v) in pairs(params))
+    elseif params isa AbstractVector
+        params = Dict{String, String}(string(p.first) => string(p.second) for p in params)
+    else
+        throw(ArgumentError("params must be a Dict, a NamedTuple or a vector of pairs"))
+    end
 
     data = DataFrame()
     rows = DataFrame()
@@ -491,18 +504,19 @@ The IRI path in the ID column of the dataframe must contain the specific table n
          and "projects" followed by a dot (e.g. "properties.id",
         "properties.lemma") will be extracted and patched as additional records.
 """
-function api_patch(data, db, table = nothing, type = nothing, wide = true)
+function api_patch(data, db; table = nothing, type = nothing, wide = true)
     if wide
         data = epi_wide_to_long(data)
     end
 
-    if !epi_is_iripath(data.id, table, type) && !epi_is_id(data.id, table)
+    # Validate IDs: every row needs a valid IRI path or table-prefixed ID
+    ids_valid = all(map(id -> epi_is_iripath(id; table = table, type = type) || epi_is_id(id, table), data.id))
+    if !ids_valid
         throw(ErrorException("Data is empty or contains NA values."))
     end
 
     # Reorder: id column first
-    id_col = Symbol("id")
-    data = select(data, vcat([id_col], setdiff(names(data), [id_col])))
+    select!(data, :id, Not(:id))    
 
     # Remove completely empty columns (keeps the id column)
     data = drop_empty_columns(data)
@@ -519,7 +533,8 @@ function api_patch(data, db, table = nothing, type = nothing, wide = true)
     end
 
     println("Uploading " * string(nrow(data)) * " rows.")
-
+    
+    # @info data
     api_job_create("articles/import", nothing, db, Dict("data" => data))
 end
 
@@ -545,14 +560,14 @@ function api_request(endpoint, params = Dict(), payload = nothing, database = no
         println("Posting data to " * server)
     end
 
-    if !isLocalServer(server)
-        confirmAction()
+    if !silent && !is_local_server(server)
+        confirm_action()
     end
 
     url = api_buildurl(endpoint, params, database)
 
     headers = Dict("Content-Type" => "application/json")
-    
+
     resp = method(url, headers, JSON.json(payload))
     
 
@@ -598,17 +613,5 @@ function to_epitable(data, source = nothing)
     data = select(data, vcat(id_cols, content_cols, belongsto_name_cols, belongsto_id_cols, state_cols))
     
     return data
-end
-
-function isLocalServer(server)
-    return contains(server, "//localhost") || contains(server, "//127.0.0.1")
-end
-
-function confirmAction()
-    print("Are you sure you want to perform this action? (y/n): ")
-    response = readline()
-    if lowercase(response) != "y"
-        throw(ErrorException("Action cancelled by user."))
-    end
 end
 

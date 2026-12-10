@@ -296,26 +296,26 @@ function epi_extract_wide(data, cols_prefix; cols_keep = String[])
     
     # Build regex for columns to keep
     if !isempty(cols_keep)
-        regex_keep_parts = vcat([prefix_str * "." * k for k in cols_keep], [k * "_id" for k in cols_keep])
-        regex_keep = "^" * join(regex_keep_parts, "|") * "\$"
+        regex_keep_parts = vcat([string(k) * ".id" for k in cols_keep], [string(k) * "_id" for k in cols_keep])
+        regex_keep = "^(" * join(regex_keep_parts, "|") * ")\$"
     else
         regex_keep = "^\$"
     end
     
     # Select columns starting with prefix followed by dot, or matching cols_keep
-    selected_cols = Symbol[]
+    selected_cols = String[]
     for col in names(data)
         col_str = string(col)
         if startswith(col_str, prefix_str * ".") || occursin(Regex(regex_keep), col_str)
-            push!(selected_cols, col)
+            push!(selected_cols, string(col))
         end
     end
     
     df = select(data, selected_cols...)
     
     # Rename columns: remove prefix and replace dots with underscores
-    rename!(df, [Symbol(c) => Symbol(replace(string(c), Regex(prefix_str * "\\.") => "")) for c in names(df)])
-    rename!(df, [Symbol(c) => Symbol(replace(string(c), "." => "_")) for c in names(df)])
+    rename!(df, [c => replace(c, Regex(prefix_str * "\\.") => "") for c in names(df)])
+    rename!(df, [c => replace(c, "." => "_") for c in names(df)])
     
     # Get distinct rows
     df = unique(df)
@@ -328,8 +328,8 @@ function epi_extract_wide(data, cols_prefix; cols_keep = String[])
         any(!ismissing, row)
     end
     
-    # Remove data that only contains ID columns
-    non_id_cols = setdiff(names(df), [Symbol("id"), [Symbol(k * "_id") for k in cols_keep]...])
+    # Remove data that only contains ID columns    
+    non_id_cols = setdiff(names(df), vcat("id", [string(k) * "_id" for k in cols_keep]))
     if isempty(non_id_cols)
         return DataFrame()
     end
@@ -363,33 +363,33 @@ function epi_wide_to_long(data)
     for prefix in ["properties", "projects", "articles", "sections", "items"]
         extracted = epi_extract_wide(data, prefix)
         if nrow(extracted) > 0
-            rows = vcat(rows, extracted)
+            rows = vcat(rows, extracted; cols = :union)
         end
     end
     
     # For articles, also extract with projects prefix
     articles_extracted = epi_extract_wide(data, "articles", cols_keep = ["projects"])
     if nrow(articles_extracted) > 0
-        rows = vcat(rows, articles_extracted)
+        rows = vcat(rows, articles_extracted; cols = :union)
     end
     
     # For sections, also extract with articles prefix
     sections_extracted = epi_extract_wide(data, "sections", cols_keep = ["articles"])
     if nrow(sections_extracted) > 0
-        rows = vcat(rows, sections_extracted)
+        rows = vcat(rows, sections_extracted; cols = :union)
     end
     
     # For items, also extract with articles and sections prefixes
     items_extracted = epi_extract_wide(data, "items", cols_keep = ["articles", "sections"])
     if nrow(items_extracted) > 0
-        rows = vcat(rows, items_extracted)
+        rows = vcat(rows, items_extracted; cols = :union)
     end
     
     # All other rows (non-prefixed columns and ID columns)
     id_cols = [Symbol("id"), Symbol("projects_id"), Symbol("articles_id"), 
                Symbol("sections_id"), Symbol("items_id"), Symbol("properties_id")]
     
-    other_cols = Symbol[]
+    other_cols = String[]
     for col in names(data)
         col_str = string(col)
         # Keep columns that are plain names or ID columns
@@ -405,7 +405,7 @@ function epi_wide_to_long(data)
     if nrow(rows) == 0
         rows = extracted
     elseif nrow(extracted) > 0 && ncol(extracted) > 0
-        rows = vcat(rows, extracted)
+        rows = vcat(rows, extracted; cols = :union)
     end
     
     # Validate IDs
@@ -427,11 +427,14 @@ function epi_wide_to_long(data)
         rows = filter(row -> any(!ismissing, row), rows)
         
         # Extract table name from ID
+        # Table-prefixed IDs like "articles-18" are split at the hyphen,
+        # IRI paths like "items/type/fragment" are split at the slash.
         table_col = String[]
         for id in rows.id
-            if id isa AbstractString
-                m = match(r"^([^/]+)", id)
-                push!(table_col, m === nothing ? "" : m.captures[1])
+            if id isa AbstractString && epi_is_id(id)
+                push!(table_col, first(split(id, "-")))
+            elseif id isa AbstractString && epi_is_iripath(id)
+                push!(table_col, first(split(id, "/")))
             else
                 push!(table_col, "")
             end

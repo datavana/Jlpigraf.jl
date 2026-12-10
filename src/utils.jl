@@ -22,8 +22,8 @@ Ask user to confirm script execution.
 - `true` if confirmed or silent mode is active, otherwise throws an error.
 """
 function confirm_action()::Bool
-    silent = get(ENV, "epi_silent", "FALSE")
-    if silent == "TRUE"
+    silent = get(ENV, "EPI_SILENT", "false")
+    if silent == "true"
         return true
     end
 
