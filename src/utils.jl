@@ -466,3 +466,52 @@ function move_row_to_end!(df, col, value)
     end
     row_index
 end
+
+"""
+    split_json_warning(df, col; id_col = :id)
+
+Split the JSON warnings in column `col` into one row per entry.
+The cell content is wrapped in `[...]` before parsing, so cells with
+several comma-separated JSON arrays are handled as well. The top level
+is flattened afterwards. Each key of the JSON objects becomes a column
+in the returned DataFrame, prefixed with `json_` to avoid collisions
+with existing columns (e.g. a JSON key "id" would clash with `id_col`).
+"""
+function split_json_warning(df, col; id_col = :id)
+    if !in(string(id_col), names(df))
+        @warn "ID column $(id_col) missing in data frame"
+        return df
+    end
+    df_extended = DataFrame()
+    for row in eachrow(df)
+        (ismissing(row[col]) || row[col] == "") && continue
+        parsed = try
+            JSON.parse("[" * row[col] * "]")
+        catch
+            @warn "Invalid JSON in column $(col), row skipped"
+            continue
+        end
+        parsed isa AbstractVector || (parsed = [parsed])
+        # flatten one level: cells may contain one or several JSON arrays
+        entries = []
+        for entry in parsed
+            if entry isa AbstractVector
+                append!(entries, entry)
+            else
+                push!(entries, entry)
+            end
+        end
+        for entry in entries
+            entry isa AbstractDict || continue
+            new_row = Dict{Symbol, Any}(id_col => row[id_col])
+            for (k, v) in entry
+                new_row[Symbol("json_" * string(k))] = v
+            end
+            push!(df_extended, new_row; cols = :union, promote = true)
+        end
+    end
+    df_out = leftjoin(select(df, Not(col)), df_extended, on = id_col)
+    df_out[!, :id_warning] = 1:nrow(df_out)
+    return df_out
+end
+
