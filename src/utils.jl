@@ -468,7 +468,7 @@ function move_row_to_end!(df, col, value)
 end
 
 """
-    split_json_warning(df, col; id_col = :id)
+    unnest_json_warnings(df, col; id_col = :id)
 
 Split the JSON warnings in column `col` into one row per entry.
 The cell content is wrapped in `[...]` before parsing, so cells with
@@ -477,7 +477,7 @@ is flattened afterwards. Each key of the JSON objects becomes a column
 in the returned DataFrame, prefixed with `json_` to avoid collisions
 with existing columns (e.g. a JSON key "id" would clash with `id_col`).
 """
-function split_json_warning(df, col; id_col = :id)
+function unnest_json_warnings(df, col; id_col = :id)
     if !in(string(id_col), names(df))
         @warn "ID column $(id_col) missing in data frame"
         return df
