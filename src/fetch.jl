@@ -106,16 +106,30 @@ The procedure corresponds to calling the index action in the Epigraf interface.
 Arguments:
 - table: The table name (e.g. "articles")
 - columns: A vector of column names.
-- params: A named list of query params
+- params: A named list of query params. For the table "properties",
+  the property type is required as a URL path segment: set params["type"] (e.g. "objecttypes").
 - db: The database name
 - maxpages: Maximum number of pages to request. Set to 1 for non-paginated tables.
 """
 function fetch_table(db, table; columns = Union{String, Symbol}[], params = Dict(), maxpages = 1)
+    # Properties are addressed by type in the URL: properties/{type}/...
+    if table == "properties"
+        type = get(params, "type", nothing)
+        if isnothing(type) || (type isa AbstractString && isempty(strip(type)))
+            throw(ErrorException(
+                "Fetching the table \"properties\" requires the property type. " *
+                "Set params[\"type\"], e.g. params = Dict(\"type\" => \"objecttypes\")."))
+        end
+        endpoint = string("properties/index/", string(type))
+    else
+        endpoint = table
+    end
+
     columns = unique(vcat(["id"], String.(columns)))
     columns_str = join(columns, ",")
     params["columns"] = columns_str
     params["idents"] = "id"
-    return api_table(db, table, params; maxpages = maxpages)
+    return api_table(db, endpoint, params; maxpages = maxpages)
 end
 
 """
