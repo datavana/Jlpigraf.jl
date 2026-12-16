@@ -132,14 +132,21 @@ function api_buildurl(endpoint, query = Dict{String, String}(), database = nothi
         host = URI(server).host,
         path = uri_path,
         query = uri_query
-    )
-    built_url = string(uri)
+    )    
 
     if verbose && !silent
-        @info built_url        
+        uri_display_query = copy(query)
+        uri_display_query["token"] = "XxX"
+        uri_display = URI(
+            scheme = URI(server).scheme,
+            host = URI(server).host,
+            path = uri_path,
+            query = uri_display_query
+        )
+        @info string(uri_display)
     end
 
-    return built_url
+    return string(uri)
 end
 
 """
@@ -181,7 +188,7 @@ function api_job_create(endpoint, params, database, payload = nothing; silent::U
 
     headers = Dict("Content-Type" => "application/json")
     payload_json = JSON.json(payload)
-    @info payload_json        
+    
     resp = HTTP.post(url, headers, payload_json)
     
     body = JSON.parse(String(resp.body))
