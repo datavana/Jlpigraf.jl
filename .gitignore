@@ -6,6 +6,6 @@ Manifest.toml
 .#*
 run/
 examples/scratch*.jl
-examples/script*.jl
+scripts/*_dev.jl
 examples/scratch-data/
 examples/local/
