@@ -424,6 +424,22 @@ For use in a pipe. Creates a function that filters a DataFrame by column compari
 subset_by_col(col_cmp...) = df -> subset_by_col(df, col_cmp...)
 
 """
+    get_row(df, col, col_value)
+
+Return row from `df`, where `col` holds `col_value`
+"""
+function get_row(df, col, col_value, default = nothing; view=false)
+    df_filtered = subset(df, col => ByRow(isequal(col_value)), view=view)
+    if nrow(df_filtered) == 0
+        return default
+    end
+    if nrow(df_filtered) > 1
+        @warn "Found several entries in data frame."
+    end
+    return df_filtered[1, :]
+end
+
+"""
     split_pad(s::S, delim, n::T) where {S<:AbstractString, T<:Integer}
 
 Like Base.split but returns always an array of length(n)
