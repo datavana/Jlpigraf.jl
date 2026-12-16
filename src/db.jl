@@ -266,3 +266,108 @@ end
 
 sql_decorate(v::Any) = "'" * string(v) * "'"
 sql_decorate(v::Integer) = string(v)
+sql_decorate(v::AbstractString) = "'" * replace(v, "'" => "''") * "'"
+
+# Allowed operators in db_fetch_items conditions
+const SQL_CONDITION_OPS = ("=", "!=", "<", ">", "<=", ">=", "like")
+
+"""
+    db_fetch_items(con, cols = String[]; deleted = false,
+                   cond = Pair{String, Union{String, Pair{String, Any}}}[],
+                   articles_cols = String[], projects_cols = String[])
+
+Read the table `items` from the database via a direct database connection.
+
+The conditions are rendered with `sql_cond`, so integer values are passed
+unquoted and all other values are quoted. Vector values become
+`field in (...)` conditions.
+
+# Arguments
+- `con`: A database connection object (as returned by `db_connect`).
+- `cols`: The item columns to select. The ID column is always included.
+- `deleted`: Deleted records are skipped by default. Set to true, to get all records.
+- `cond`: The query conditions. Either a Dict or a vector of pairs
+  `field => value`. The value is a plain value (operator `"="`), a vector
+  of values (operator `in`) or a pair `"op" => value`, whose first element
+  is used as the SQL operator (e.g. `"like"`). All conditions are combined
+  with AND.
+- `articles_cols`: If not empty, the articles are joined via
+  `items.articles_id = articles.id` and the given article columns are added
+  to the result.
+- `projects_cols`: If not empty, the projects are joined via
+  `articles.projects_id = projects.id` and the given project columns are
+  added to the result. Requires `articles_cols` to be set as well.
+
+# Returns
+- A DataFrame with the query results.
+"""
+function db_fetch_items(con, cols = String[];
+                        deleted = false,
+                        cond = Pair{String, Union{String, Pair{String, Any}}}[],
+                        articles_cols = String[],
+                        projects_cols = String[])
+
+    # Always return the ID column
+    if !("id" in cols)
+        push!(cols, "id")
+    end
+
+    # Normalize cond to a vector of pairs field => value
+    if cond isa AbstractDict
+        cond_entries = [Pair(k, v) for (k, v) in cond]
+    elseif cond isa AbstractVector
+        cond_entries = [Pair(e.first, e.second) for e in cond]
+    else
+        throw(ArgumentError("cond must be a Dict or a vector of pairs."))
+    end
+
+    # Filter deleted rows
+    if !deleted
+        push!(cond_entries, "deleted" => "0")
+    end
+
+    # Build the SELECT clause
+    select_parts = String[]
+    push!(select_parts, join(["items." * string(c) for c in cols], ", "))
+    join_articles = !isempty(articles_cols)
+    join_projects = !isempty(projects_cols)
+    if join_articles
+        push!(select_parts, join(["articles." * string(c) for c in articles_cols], ", "))
+    end
+    if join_projects
+        if !join_articles
+            throw(ArgumentError("projects_cols requires articles_cols (the projects are joined via the articles)."))
+        end
+        push!(select_parts, join(["projects." * string(c) for c in projects_cols], ", "))
+    end
+
+    sql = "SELECT " * join(select_parts, ", ") * " FROM items"
+    if join_articles
+        sql = sql * " JOIN articles ON items.articles_id = articles.id"
+    end
+    if join_projects
+        sql = sql * " JOIN projects ON articles.projects_id = projects.id"
+    end
+
+    # Build the WHERE clause using sql_cond
+    where_parts = String[]
+    for entry in cond_entries
+        field, value = entry
+        field = "items." * string(field)
+        if value isa Pair
+            op = lowercase(string(value.first))
+            op in SQL_CONDITION_OPS || throw(ArgumentError("Unsupported SQL operator: $(value.first)"))
+            push!(where_parts, sql_cond(field, value.second; op = " " * op * " "))
+        elseif value isa AbstractVector
+            push!(where_parts, sql_cond(field, collect(Any, value)))
+        else
+            push!(where_parts, sql_cond(field, value))
+        end
+    end
+    if !isempty(where_parts)
+        sql = sql * " WHERE " * join(where_parts, " AND ")
+    end
+
+    df = DBInterface.execute(con, sql) |> DataFrame
+    return df
+end

@@ -4,7 +4,7 @@
 #
 
 """
-    make_update_dataframe(type, df_new)
+    api_make_update_dataframe(type, df_new)
 
 Build the patch dataframe for importing properties of the given type.
 Add IRI fragments to existing entries.
@@ -23,7 +23,7 @@ in case or spelling variants are not imported twice.
 A dataframe with the columns `id`, `lemma`, `norm_iri` and `propertytype`,
 ready to be passed to `api_patch`.
 """
-function make_property_patch_dataframe(type, df_new)
+function api_make_property_patch_dataframe(type, df_new)
     unique!(df_new, :lemma)
     params = Dict("type" => type)
     df_current = fetch_table(db, "properties"; columns=["id", "lemma", "norm_iri", "propertytype"], params)
@@ -108,7 +108,7 @@ function add_patch_items!(df_patch, df_sections, item_src, primary_type, seconda
 end
 
 """
-    get_patch_article(df_article, primary_type, secondary_type)
+    api_get_patch_article(df_article, primary_type, secondary_type)
 
 Build the patch dataframe for a single article.
 
@@ -121,7 +121,7 @@ the sections are excluded from the patch. For each item of type
 A dataframe with the columns `id`, `articles_id`, `sections_id`, `type`,
 `date_value`, `date_add` and `itemgroup`.
 """
-function get_patch_article(df_article, primary_type, secondary_type)    
+function api_get_patch_article(df_article, primary_type, secondary_type)    
     StringMayBe = Union{String, Missing}
     df_patch = DataFrame(
         [StringMayBe[] for i in 1:7],
@@ -138,7 +138,6 @@ function get_patch_article(df_article, primary_type, secondary_type)
     for item in eachrow(item_list)
         sections_id = item[:sections_id]
         if item[:type] == secondary_type
-            push!(df_exclude, sections_id)
             continue
         end
         
@@ -150,24 +149,3 @@ function get_patch_article(df_article, primary_type, secondary_type)
     return df_patch
 end
 
-"""
-    evaluate_project(name, df_article_list)
-
-Build the patch dataframe for all articles of a project by fetching
-and evaluating each article.
-"""
-function evaluate_project(name, df_article_list)
-    n_msg = 30
-    article_count = 0
-    df_patch = DataFrame()
-    for row in eachrow(df_article_list)    
-        article_count += 1
-        if article_count % n_msg == 0
-            @info "Reading article no. $(article_count)"
-        end
-
-        article_data = fetch_entity(db, row[:id])
-        append!(df_patch, get_patch_article(article_data, "ec-dating", "ec-datingreasons"))
-    end
-    return df_patch
-end
