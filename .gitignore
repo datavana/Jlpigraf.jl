@@ -4,8 +4,7 @@ Manifest.toml
 *~
 \#*
 .#*
-run/
 examples/scratch*.jl
-scripts/*_dev.jl
+scripts/
 examples/scratch-data/
 examples/local/
