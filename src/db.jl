@@ -1,5 +1,6 @@
 #
 # Functions for direct database access
+# TODO document the usage of cond, e.g. `"IS" => missing`, not `"IS" => "NULL"` 
 #
 
 # Conditionally load database packages
@@ -80,8 +81,23 @@ function db_connect(db = nothing)
         throw(ErrorException("Could not connect to $(db)"))
     end
 
-    return con
+    return con        
 end
+
+function db_connect(f::Function, db = nothing; kwargs...)
+    con = db_connect(db; kwargs...)
+    try
+        return f(con)
+    finally
+        DBInterface.close(con)
+    end 
+end
+
+
+function db_close(con)
+    return DBInterface.close(con)
+end    
+
 
 """
     db_name(con)
@@ -172,13 +188,17 @@ function db_condition(table, field, value)
 end
 
 """
-    db_table(table; cond = Dict{String, Any}(), deleted = false, compact = false, db = nothing)
+    db_table(table, cond = Dict{String, Any}(); deleted = false, compact = false, db = nothing)
 
 Get data from a database table
 
 # Arguments
 - `table`: Table name
-- `cond`: A dictionary of conditions
+- `cond`: The query conditions. Either a Dict or a vector of pairs
+  `field => value`. The value is a plain value (operator `"="`), a vector
+  of values (operator `in`) or a pair `"op" => value`, whose first element
+  is used as the SQL operator (e.g. `"like"`). All conditions are combined
+  with AND.
 - `deleted`: Deleted records are skipped by default. Set to true, to get all records.
 - `compact`: Whether to rename types columns to `type` and to add a `table` and a `database` column.
 - `db`: A connection object or the database name (string).
@@ -186,15 +206,14 @@ Get data from a database table
 # Returns
 - A DataFrame with the query results
 """
-function db_table(table, cond = Dict{String, Any}(); deleted = false, compact = false, db = nothing)
-    cond = Dict{String, Any}(cond)
+function db_table(table::T, cond = Dict{String, Any}(); deleted = false, compact = false, db = nothing) where T<:AbstractString
     if !@isdefined(MARIADB_AVAILABLE) || MARIADB_AVAILABLE == false
         throw(ErrorException("MariaDB package is required for database operations. Please install it with: import Pkg; Pkg.add(\"MariaDB\")"))
     end
     if !@isdefined(DBINTERFACE_AVAILABLE) || DBINTERFACE_AVAILABLE == false
         throw(ErrorException("DBInterface package is required for database operations. Please install it with: import Pkg; Pkg.add(\"DBInterface\")"))
     end
-    
+
     # Check if db is character --> open db connection
     if db isa DBInterface.Connection
         con = db
@@ -205,21 +224,19 @@ function db_table(table, cond = Dict{String, Any}(); deleted = false, compact = 
     end
 
 
-    # Construct SQL
-    sql = "SELECT * FROM " * table
+    # Normalize conditions to a vector of pairs field => value
+    cond_entries = db_normalize_cond(cond)
 
-    # Add deleted = 0 to the conditions vector    
+    # Filter deleted rows
     if !deleted
-        cond["deleted"] = "0"        
+        push!(cond_entries, "deleted" => "0")
     end
 
-    
-    # Add all conditions to the query
-    if !isempty(cond)
-        cond = [sql_cond(p.first, p.second) for p in cond]
-        cond_str = join(cond, " AND ")
-        sql = sql * " WHERE " * cond_str
-    end
+    # Construct SQL
+    sql = db_build_sql(;
+        table = table,
+        select_parts = ["*"],
+        where_parts = db_condition_parts(cond_entries))
 
     # Get table
     df = DBInterface.execute(con, sql) |> DataFrame
@@ -264,62 +281,145 @@ function sql_cond(field::S, value_list::T) where {S<:AbstractString, T<:Vector{<
     return "(" * field * " in (" * join(sql_decorate.(value_list), ", ") * "))"
 end
 
-sql_decorate(v::Any) = "'" * string(v) * "'"
+# sql_decorate(v::Any) = "'" * string(v) * "'" # obsolete?
+sql_decorate(v::Union{Nothing, Missing}) = "NULL"
 sql_decorate(v::Integer) = string(v)
 sql_decorate(v::AbstractString) = "'" * replace(v, "'" => "''") * "'"
 
-# Allowed operators in db_fetch_items conditions
-const SQL_CONDITION_OPS = ("=", "!=", "<", ">", "<=", ">=", "like")
+# Allowed operators in db_table conditions
+const SQL_CONDITION_OPS = ("=", "!=", "<", ">", "<=", ">=", "like", "is", "is not")
 
 """
-    db_fetch_items(con, cols = String[]; deleted = false,
-                   cond = Pair{String, Union{String, Pair{String, Any}}}[],
-                   articles_cols = String[], projects_cols = String[])
+    db_normalize_cond(cond)
 
-Read the table `items` from the database via a direct database connection.
+Normalize query conditions to a vector of pairs `field => value`.
 
-The conditions are rendered with `sql_cond`, so integer values are passed
-unquoted and all other values are quoted. Vector values become
-`field in (...)` conditions.
+The conditions may be given as a Dict or as a vector of pairs.
+"""
+function db_normalize_cond(c)
+    if c isa AbstractDict
+        return Pair{String, Any}[Pair(k, v) for (k, v) in c]
+    elseif c isa AbstractVector
+        return Pair{String, Any}[Pair(e.first, e.second) for e in c]
+    else
+        throw(ArgumentError("Conditions must be a Dict or a vector of pairs."))
+    end
+end
+
+"""
+    db_condition_parts(cond_entries, table = "")
+
+Build the WHERE parts for the given conditions using `sql_cond`.
+
+# Arguments
+- `cond_entries`: A vector of pairs `field => value` as returned by
+  `db_normalize_cond`. The value is a plain value (operator `"="`), a vector
+  of values (operator `in`) or a pair `"op" => value`, whose first element
+  is used as the SQL operator (e.g. `"like"`).
+- `table`: If not empty, used as prefix for the field names.
+
+# Returns
+- A vector of SQL condition strings.
+"""
+function db_condition_parts(cond_entries, table = "")
+    parts = String[]
+    for entry in cond_entries
+        field, value = entry
+        field = isempty(table) ? string(field) : table * "." * string(field)
+        if value isa Pair
+            op = lowercase(string(value.first))
+            op in SQL_CONDITION_OPS || throw(ArgumentError("Unsupported SQL operator: $(value.first)"))
+            push!(parts, sql_cond(field, value.second; op = " " * op * " "))
+        elseif value isa AbstractVector
+            push!(parts, sql_cond(field, collect(Any, value)))
+        else
+            push!(parts, sql_cond(field, value))
+        end
+    end
+    return parts
+end
+
+"""
+    db_build_sql(; table = "items", select_parts = [], join_parts = [], where_parts = [])
+
+Assemble an SQL SELECT statement from prepared parts.
+
+# Arguments
+- `table`: The name of the main table.
+- `select_parts`: The columns to select, e.g. ["items.id", "articles.signature"].
+- `join_parts`: The JOIN clauses, e.g. ["JOIN articles ON items.articles_id = articles.id"].
+- `where_parts`: The conditions, combined with AND.
+
+# Returns
+- The SQL statement as string.
+"""
+function db_build_sql(; table = "items",
+                      select_parts = String[],
+                      join_parts = String[],
+                      where_parts = String[])
+    sql = "SELECT " * join(select_parts, ", ") * " FROM " * table
+    if !isempty(join_parts)
+        sql = sql * " " * join(join_parts, " ")
+    end
+    if !isempty(where_parts)
+        sql = sql * " WHERE " * join(where_parts, " AND ")
+    end
+    return sql
+end
+
+"""
+    db_table(con, table, cols = String[]; deleted = false,
+             cond = Pair{String, Any}[],
+             articles_cond = Pair{String, Any}[], articles_cols = String[],
+             projects_cond = Pair{String, Any}[], projects_cols = String[])
+
+Read a table from the database via a direct database connection.
+
+The tables `"items"` and `"sections"`, can be 
+joined to the articles via `<table>.articles_id = articles.id` and
+to the projects via `articles.projects_id`.
 
 # Arguments
 - `con`: A database connection object (as returned by `db_connect`).
-- `cols`: The item columns to select. The ID column is always included.
+- `table`: The main table to read.
+- `cols`: The columns to select from the main table. The ID column is always
+  included.
 - `deleted`: Deleted records are skipped by default. Set to true, to get all records.
-- `cond`: The query conditions. Either a Dict or a vector of pairs
-  `field => value`. The value is a plain value (operator `"="`), a vector
-  of values (operator `in`) or a pair `"op" => value`, whose first element
-  is used as the SQL operator (e.g. `"like"`). All conditions are combined
-  with AND.
-- `articles_cols`: If not empty, the articles are joined via
-  `items.articles_id = articles.id` and the given article columns are added
-  to the result.
-- `projects_cols`: If not empty, the projects are joined via
-  `articles.projects_id = projects.id` and the given project columns are
-  added to the result. Requires `articles_cols` to be set as well.
+- `cond`: The query conditions on the main table. Either a Dict or a vector
+  of pairs `field => value`. The value is a plain value (operator `"="`), a
+  vector of values (operator `in`) or a pair `"op" => value`, whose first
+  element is used as the SQL operator (e.g. `"like"`). All conditions are
+  combined with AND.
+- `articles_cond`: The query conditions on the articles table. If not empty,
+  the articles are joined via `<table>.articles_id = articles.id`.
+- `articles_cols`: If not empty, the given article columns are added to the
+  result (the articles are joined anyway).
+- `projects_cond`: The query conditions on the projects table. If not empty,
+  the projects are joined via `articles.projects_id = projects.id`
+  (requires the articles join, which is added automatically).
+- `projects_cols`: If not empty, the given project columns are added to the
+  result (the projects are joined anyway).
 
 # Returns
 - A DataFrame with the query results.
 """
-function db_fetch_items(con, cols = String[];
-                        deleted = false,
-                        cond = Pair{String, Union{String, Pair{String, Any}}}[],
-                        articles_cols = String[],
-                        projects_cols = String[])
+function db_table(con::MySQL.Connection, table::T, cols = String[];
+                  deleted = false,
+                  cond = Pair{String, Any}[],
+                  articles_cond = Pair{String, Any}[],
+                  articles_cols = String[],
+                  projects_cond = Pair{String, Any}[],
+                  projects_cols = String[]) where T<:AbstractString
 
     # Always return the ID column
     if !("id" in cols)
         push!(cols, "id")
     end
-
-    # Normalize cond to a vector of pairs field => value
-    if cond isa AbstractDict
-        cond_entries = [Pair(k, v) for (k, v) in cond]
-    elseif cond isa AbstractVector
-        cond_entries = [Pair(e.first, e.second) for e in cond]
-    else
-        throw(ArgumentError("cond must be a Dict or a vector of pairs."))
-    end
+    
+    # Normalize conditions to vectors of pairs field => value
+    cond_entries = db_normalize_cond(cond)
+    articles_cond_entries = db_normalize_cond(articles_cond)
+    projects_cond_entries = db_normalize_cond(projects_cond)
 
     # Filter deleted rows
     if !deleted
@@ -327,47 +427,45 @@ function db_fetch_items(con, cols = String[];
     end
 
     # Build the SELECT clause
+    join_projects = !isempty(projects_cols) || !isempty(projects_cond_entries)
+    join_articles = !isempty(articles_cols) || !isempty(articles_cond_entries) || join_projects
+    join_articles = join_articles && (table != "articles")
+
     select_parts = String[]
-    push!(select_parts, join(["items." * string(c) for c in cols], ", "))
-    join_articles = !isempty(articles_cols)
-    join_projects = !isempty(projects_cols)
-    if join_articles
+    push!(select_parts, join([table * "." * string(c) for c in cols], ", "))
+    if !isempty(articles_cols)
         push!(select_parts, join(["articles." * string(c) for c in articles_cols], ", "))
     end
-    if join_projects
-        if !join_articles
-            throw(ArgumentError("projects_cols requires articles_cols (the projects are joined via the articles)."))
-        end
+    if !isempty(projects_cols)
         push!(select_parts, join(["projects." * string(c) for c in projects_cols], ", "))
     end
-
-    sql = "SELECT " * join(select_parts, ", ") * " FROM items"
+    
+    join_parts = String[]
     if join_articles
-        sql = sql * " JOIN articles ON items.articles_id = articles.id"
+        push!(join_parts, "JOIN articles ON " * table * ".articles_id = articles.id")
     end
     if join_projects
-        sql = sql * " JOIN projects ON articles.projects_id = projects.id"
+        push!(join_parts, "JOIN projects ON articles.projects_id = projects.id")
     end
 
     # Build the WHERE clause using sql_cond
     where_parts = String[]
-    for entry in cond_entries
-        field, value = entry
-        field = "items." * string(field)
-        if value isa Pair
-            op = lowercase(string(value.first))
-            op in SQL_CONDITION_OPS || throw(ArgumentError("Unsupported SQL operator: $(value.first)"))
-            push!(where_parts, sql_cond(field, value.second; op = " " * op * " "))
-        elseif value isa AbstractVector
-            push!(where_parts, sql_cond(field, collect(Any, value)))
-        else
-            push!(where_parts, sql_cond(field, value))
-        end
+    append!(where_parts, db_condition_parts(cond_entries, table))
+    if join_articles
+        append!(where_parts, db_condition_parts(articles_cond_entries, "articles"))
     end
-    if !isempty(where_parts)
-        sql = sql * " WHERE " * join(where_parts, " AND ")
+    if join_projects
+        append!(where_parts, db_condition_parts(projects_cond_entries, "projects"))
     end
 
+    sql = db_build_sql(;
+        table = table,
+        select_parts = select_parts,
+        join_parts = join_parts,
+        where_parts = where_parts)
+
+    # @info sql
+
     df = DBInterface.execute(con, sql) |> DataFrame
-    return df
+    return df    
 end

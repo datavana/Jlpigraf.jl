@@ -17,7 +17,7 @@ export df_to_ram
 export craft_projects, craft_articles, craft_sections, craft_items, craft_properties
 
 # Database access
-export db_setup, db_connect, db_name, db_databases, db_condition, db_table, db_fetch_items
+export db_setup, db_connect, db_close, db_name, db_databases, db_condition, db_table
 
 # API
 export api_setup, api_clear_setup, api_fetch, api_job_create, api_job_execute, api_patch
